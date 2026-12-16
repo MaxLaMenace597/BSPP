@@ -12,6 +12,9 @@ Les données restent sur le téléphone (localStorage). Exporte-les depuis les r
 
 - Premier lancement : écran de démarrage animé puis parcours d'accueil (prénom, date des épreuves, objectifs, semaine type).
 - Grades : chaque séance, test, quiz, fiche ou pièce du dossier rapporte de l'XP, de sapeur de 2e classe à major, avec une promotion animée.
+- Les bons gestes : un bonhomme animé montre chaque exercice (tractions, Killy, gainage, pompes, squat, fentes, suspension, mollets, planche latérale) avec ses points clés, dans la séance guidée et sur la carte du jour.
+- Bilan de la semaine chaque lundi (séances, quiz, XP, records, projection au jour J) et image de ta progression à partager en story.
+- Rappel de sauvegarde toutes les deux semaines : une copie des données part dans Fichiers ou iCloud Drive.
 - Pictogrammes dessinés sur mesure, feuilles qu'on ferme en les tirant vers le bas, animations coupées si le téléphone demande moins de mouvements.
 
 ## Polices

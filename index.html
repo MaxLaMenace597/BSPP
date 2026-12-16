@@ -461,7 +461,7 @@ function freshState(){
     prefs:{theme:'auto'},
     dossier:{ items: DOSSIER_DEFAULT.map(x => ({...x, done:false, at:null, note:''})), steps: STEPS_DEFAULT.map(x => ({...x, done:false, at:null})) },
     // Épreuves annoncées « dans 4 mois » le 7 novembre 2026 → 7 mars 2027 (modifiable dans Outils › Réglages du plan)
-    train:{ start:t, exam: EXAM_DEFAULT > addD(t, 30) ? EXAM_DEFAULT : addMonths(t,4), week:{...WEEK_FOOT}, goals:{ll:12, tr:30, ki:200}, tests:[], log:{} },
+    train:{ start:t, exam: EXAM_DEFAULT > addD(t, 30) ? EXAM_DEFAULT : addMonths(t,4), week:{...WEEK_NOFOOT}, goals:{ll:12, tr:30, ki:200}, tests:[], log:{} },
     quiz:{ days:{}, st:{}, read:{}, exams:[], oral:{}, oralN:0 },
     badges:{},
     ui:{ tab:'dossier', tsub:'today', qsub:'quiz' }
@@ -472,7 +472,18 @@ const EXAM_DEFAULT = '2027-03-07';
 // Semaine type : un type de séance par jour (0 = dimanche … 6 = samedi)
 const DAY_TYPES = { vma:'⚡ Course VMA courte', endu:'🏃 Course VMA longue', footing:'🌿 Footing endurance', force:'💪 Tractions + chaise', volume:'🦵 Volume tractions + jambes', combo:'🔥 Course + tractions', foot:'⚽ Foot / sport collectif', rest:'🛌 Repos' };
 const WEEK_FOOT = {1:'vma', 2:'foot', 3:'force', 4:'foot', 5:'rest', 6:'combo', 0:'rest'};
-const WEEK_STD  = {1:'vma', 2:'rest', 3:'force', 4:'rest', 5:'endu', 6:'volume', 0:'footing'};
+// Sans foot : tractions le mardi, le jeudi et le samedi (48 h entre chaque), course le lundi, le mercredi et le samedi
+const WEEK_NOFOOT = {1:'vma', 2:'force', 3:'footing', 4:'volume', 5:'rest', 6:'combo', 0:'rest'};
+// Changer de semaine type ne touche pas au passé : l'ancienne semaine reste valable avant la date du changement
+function weekAt(s){ const T = S.train; for (const h of (T.weekHist || [])) if (s < h.until) return h.week; return T.week || WEEK_FOOT; }
+function setWeek(wk, from){
+  const T = S.train, cur = T.week || WEEK_FOOT;
+  if ([0,1,2,3,4,5,6].every(d => cur[d] === wk[d])) return false;
+  const hist = T.weekHist || [], last = hist[hist.length - 1];
+  if (from > T.start && !(last && last.until >= from)) T.weekHist = [...hist, { until:from, week:{...cur} }];
+  T.week = {...wk}; // le cache des jours spéciaux se renouvelle seul (sa clé contient la semaine et l'historique)
+  return true;
+}
 let S;
 function load(){
   try{
@@ -483,6 +494,19 @@ function load(){
 }
 function save(){ try{ localStorage.setItem(LS, JSON.stringify(S)); }catch(e){} }
 load();
+// Décembre 2026 : plus de foot le mardi et le jeudi → des séances à la place (une seule fois, le passé ne bouge pas)
+(function migrateNoFoot(){
+  const T = S.train; if (T.noFootMig) return;
+  const t = todayStr(); T.noFootMig = t;
+  const W = T.week || WEEK_FOOT;
+  if (W[2] === 'foot' || W[4] === 'foot'){
+    const std = [0,1,2,3,4,5,6].every(d => W[d] === WEEK_FOOT[d]);
+    const nw = std ? {...WEEK_NOFOOT} : Object.fromEntries([0,1,2,3,4,5,6].map(d => [d, W[d] === 'foot' ? (d === 2 ? 'force' : d === 4 ? 'volume' : 'footing') : W[d]]));
+    setWeek(nw, t < '2026-12-16' ? t : '2026-12-16');
+    S.ui.noFootNote = 1;
+  }
+  save();
+})();
 
 function applyTheme(){
   const t = S.prefs.theme;
@@ -696,7 +720,7 @@ function workLevel(k, s){
   const cap = Math.max(e, k === 'll' ? cur + 0.75 : cur * 1.2);
   return Math.max(cur, Math.min(w, cap));
 }
-const dayType = s => ((S.train.week || WEEK_FOOT)[pd(s).getDay()]) || 'rest';
+const dayType = s => (weekAt(s)[pd(s).getDay()]) || 'rest';
 const isRest = s => dayType(s) === 'rest';
 const isTestable = s => !['rest','foot'].includes(dayType(s)) && !absenceOn(s); // pas de test un jour de repos, de foot ou d'absence
 function firstTrainingDay(from){ let s = from || S.train.start; for (let i=0;i<7;i++){ if (isTestable(s)) return s; s = addD(s,1); } return from || S.train.start; }
@@ -720,7 +744,7 @@ function isDeload(w){
 }
 let _specialCache = null;
 function specialDays(){
-  const T = S.train, key = T.start + T.exam + JSON.stringify(T.week || {}) + JSON.stringify(T.absences || []) + '|' + initialTestDay();
+  const T = S.train, key = T.start + T.exam + JSON.stringify(T.week || {}) + JSON.stringify(T.weekHist || []) + JSON.stringify(T.absences || []) + '|' + initialTestDay();
   if (_specialCache && _specialCache.key === key) return _specialCache;
   const out = { key, test:{}, sim:null, first:initialTestDay() };
   out.test[out.first] = 'initial';
@@ -733,6 +757,7 @@ function specialDays(){
     if (dd(d, T.exam) < 10) continue;
     if (d > out.first) out.test[d] = 'test';
   }
+  { const ds = Object.keys(out.test).filter(d => out.test[d] === 'test').sort(); for (let i = 0; i < ds.length - 1; i++) if (dd(ds[i], ds[i+1]) < 12) delete out.test[ds[i]]; }
   // Simulation complète ≈ 14 jours avant le jour J (de préférence le week-end)
   let bestD = null, bestScore = 1e9;
   for (let k=10; k<=17; k++){
@@ -884,9 +909,9 @@ function buildSession(s){
       wo.push(EX.reps('Tractions strictes', ns, rep(0.5), 150, tractionRule, '💪', { tr:true }), EX.reps('Tractions négatives (descente 5 s)', 3, 3, 90, 'Saute pour te mettre menton au-dessus de la barre, puis descends lentement en 5 s', '🐢', { tr:true }));
     } else if (phase === 'developpement'){
       const n = clamp(Math.round(Tr*0.32), 3, 10);
-      main.push(`Pyramide : 1-2-3…${n}…3-2-1 tractions (${n*n} au total), récup = 10 s × le nombre que tu viens de faire`, w % 2 ? `Lest (sac à dos avec 5 kg) : 4 × ${Math.max(2, rep(0.25))}, récup 3 min — sinon 4 × ${rep(0.4)} avec 3 s de pause en haut` : `4 × ${rep(0.4)} avec 3 s de pause menton au-dessus de la barre, récup 2 min`);
+      main.push(`Pyramide : 1-2-3…${n}…3-2-1 tractions (${n*n} au total), récup = 10 s × le nombre que tu viens de faire`, w % 2 && !rpi ? `Lest (sac à dos avec 5 kg) : 4 × ${Math.max(2, rep(0.25))}, récup 3 min — sinon 4 × ${rep(0.4)} avec 3 s de pause en haut` : `4 × ${rep(0.4)} avec 3 s de pause menton au-dessus de la barre, récup 2 min`);
       wo.push(EX.pyramid('Pyramide de tractions', n));
-      if (w % 2) wo.push(EX.reps('Tractions lestées (sac de 5 kg)', 4, Math.max(2, rep(0.25)), 180, `Sans lest : fais ${rep(0.4)} tractions avec 3 s de pause en haut`, '🎒', { tr:true }));
+      if (w % 2 && !rpi) wo.push(EX.reps('Tractions lestées (sac de 5 kg)', 4, Math.max(2, rep(0.25)), 180, `Sans lest : fais ${rep(0.4)} tractions avec 3 s de pause en haut`, '🎒', { tr:true }));
       else wo.push(EX.reps('Tractions avec 3 s de pause en haut', 4, rep(0.4), 120, 'Bloque 3 s menton au-dessus de la barre', '⏸️', { tr:true }));
     } else if (phase === 'specifique'){
       main.push(`1 série MAX (note le chiffre dans Évolution, c'est un bon indicateur)`, `Récup 4 min, puis ${dl(5)} × ${rep(0.6)}, récup 90 s`, `Finisher : ${rep(0.3)} tractions supination (paumes vers toi)`);
@@ -961,7 +986,7 @@ function buildSession(s){
     else if (phase === 'specifique') wo.push(EX.hold('Killy presque max', 1, sec(0.95), 180, killyRule, '🪑', { ki:true, restAfter:180 }), EX.hold('Killy (chaise)', 2, sec(0.6), 90, killyRule, '🪑', { ki:true }));
     else wo.push(EX.hold('Killy long', 1, sec(phase==='fondation'?0.85:0.9), 180, killyRule, '🪑', { ki:true, restAfter:180 }), EX.hold('Killy (chaise)', 2, sec(0.55), 90, killyRule, '🪑', { ki:true }));
     if (phase !== 'affutage'){
-      if (phase === 'fondation'){
+      if (phase === 'fondation' || rpi){
         blocks.push({h:'Jambes', items:[`Squats : ${dl(4)} × 15`, `Fentes : 3 × 10 par jambe`, `Mollets : 3 × 20`]});
         wo.push(EX.reps('Squats', dl(4), 15, 60, 'Dos droit, cuisses parallèles au sol', '🦵', { legs:true }), EX.reps('Fentes (par jambe)', 3, 10, 60, 'Genou arrière près du sol', '🦵', { legs:true }), EX.reps('Mollets', 3, 20, 45, 'Monte sur la pointe des pieds, lentement', '🦶', { legs:true }));
       } else {
@@ -1089,6 +1114,15 @@ function trainToday(){
     </div>
   </div>`;
   if (!S.train.tests.length) h += `<div class="note"><b>Première étape :</b> l'évaluation de départ. Fais les 3 épreuves (Luc Léger → 15 min → tractions → 15 min → Killy) et saisis tes résultats : tout le programme se cale dessus.</div>`;
+  const pz = pauseInfo();
+  if (pz) h += `<div class="card"><div class="row" style="align-items:flex-start"><div style="font-size:24px">⏸️</div><div class="grow"><b>Tu as fait une pause ?</b><div class="muted small" style="margin-top:4px">Aucune séance validée depuis le ${fmtDL(pz.start)} (${pz.days} jours). Si tu étais arrêté (opération, blessure…), déclare-le : ces jours ne comptent plus comme manqués, tu reprends en douceur pendant ${repriseLen({ from: pz.ab ? pz.ab.from : pz.start, to: pz.end })} jours et les tests sont décalés.</div></div></div>
+    <div class="btns" style="margin-top:10px"><button class="btn" data-act="pause-no" data-v="${pz.start}">Non, j'ai oublié de valider</button><button class="btn primary" data-act="pause-yes">${pz.ab ? "Prolonger mon absence jusqu'à hier" : 'Oui, déclarer la pause'}</button></div></div>`;
+  if (S.ui.noFootNote){
+    const W = S.train.week || WEEK_NOFOOT;
+    h += `<div class="card"><div class="row" style="align-items:flex-start"><div style="font-size:24px">⚽</div><div class="grow"><b>Plus de foot : ta semaine a changé</b><div class="muted small" style="margin-top:4px">À partir du ${fmtDL(S.train.week && S.train.weekHist && S.train.weekHist.length ? S.train.weekHist[S.train.weekHist.length-1].until : t)}, le mardi et le jeudi deviennent des séances. Tes séances passées ne bougent pas.</div></div></div>
+      <div class="block soft" style="margin-top:10px"><ul>${[1,2,3,4,5,6,0].map(d => `<li><b style="text-transform:capitalize">${DOWL[d]}</b> : ${DAY_TYPES[W[d]].replace(/^\S+\s/, '')}</li>`).join('')}</ul></div>
+      <div class="btns" style="margin-top:10px"><button class="btn" data-act="nf-edit">Modifier</button><button class="btn primary" data-act="nf-ok">Compris</button></div></div>`;
+  }
   h += sessionCard(t);
   const TIPS = window.TIPS || [];
   if (TIPS.length){ const tip = TIPS[Math.abs(dd('2026-01-01', t)) % TIPS.length]; h += `<div class="card tipcard"><div class="row" style="align-items:flex-start"><div style="font-size:24px">💡</div><div class="grow"><div class="faint small" style="font-weight:700;letter-spacing:.05em">CONSEIL DU JOUR</div><div style="margin-top:2px">${esc(tip)}</div></div></div></div>`; }
@@ -1243,9 +1277,9 @@ function trainTools(){
     <div class="f3"><div class="field"><label>LL (palier)</label><input type="number" step="0.5" min="4" max="16" id="pl-ll" value="${T.goals.ll}"></div><div class="field"><label>Tractions</label><input type="number" min="1" max="60" id="pl-tr" value="${T.goals.tr}"></div><div class="field"><label>Killy (s)</label><input type="number" min="30" max="600" step="5" id="pl-ki" value="${T.goals.ki}"></div></div>
     <p class="faint small" style="margin:0 0 10px">Killy : 200 s = 3 min 20.</p>
     <div class="field"><label>Ma semaine type</label>
-      <div class="btns" style="margin-bottom:8px"><button class="btn sm" data-act="wk-preset" data-v="foot">Avec foot mar. et jeu.</button><button class="btn sm" data-act="wk-preset" data-v="std">Sans foot</button></div>
+      <div class="btns" style="margin-bottom:8px"><button class="btn sm" data-act="wk-preset" data-v="foot">Avec foot mar. et jeu.</button><button class="btn sm" data-act="wk-preset" data-v="nofoot">Sans foot</button></div>
       ${[1,2,3,4,5,6,0].map(d => `<div class="row" style="margin:6px 0"><span style="width:86px;font-weight:600;text-transform:capitalize">${DOWL[d]}</span><select class="grow" id="pl-w${d}">${Object.entries(DAY_TYPES).map(([k,n]) => `<option value="${k}" ${(T.week||WEEK_FOOT)[d]===k?'selected':''}>${n}</option>`).join('')}</select></div>`).join('')}
-      <p class="faint small" style="margin:6px 0 0">Garde au moins un jour de repos. Les tests de contrôle tombent en fin de semaine, jamais un jour de foot ou de repos.</p>
+      <p class="faint small" style="margin:6px 0 0">Garde au moins un jour de repos. Un changement s'applique à partir d'aujourd'hui : tes séances passées restent comme elles étaient. Les tests de contrôle tombent en fin de semaine, jamais un jour de foot ou de repos.</p>
     </div>
     <button class="btn primary block" data-act="save-plan">Enregistrer</button>
   </div>
@@ -1525,12 +1559,16 @@ function trainClick(e){
   else if (a === 'absence'){ closeSheet(); absenceSheet({ from:b.dataset.d, to:b.dataset.d }); }
   else if (a === 'abs-new'){ closeSheet(); absenceSheet(); }
   else if (a === 'abs-edit'){ closeSheet(); absenceSheet({ id:b.dataset.id }); }
+  else if (a === 'nf-ok'){ delete S.ui.noFootNote; save(); renderTrain(); }
+  else if (a === 'nf-edit'){ delete S.ui.noFootNote; S.ui.tsub = 'tools'; save(); renderTrain(); setTimeout(() => { const el = $('pl-w1'); if (el) el.scrollIntoView({ block:'center', behavior:'smooth' }); }, 50); }
+  else if (a === 'pause-no'){ S.ui.pauseNo = b.dataset.v; save(); renderTrain(); }
+  else if (a === 'pause-yes'){ const pz = pauseInfo(); if (pz) absenceSheet(pz.ab ? { id:pz.ab.id, to:pz.end } : { from:pz.start, to:pz.end }); }
   else if (a === 'abs-day'){ const ab = absences().find(x => x.id === b.dataset.id); if (ab){ ab.over = ab.over || {}; ab.over[b.dataset.d] = b.dataset.v; save(); const open = $('sheet').classList.contains('on'); closeSheet(); render(); if (open) daySheet(b.dataset.d); toast(`${ADAPT[b.dataset.v].e} ${ADAPT[b.dataset.v].n}`); } }
   else if (a === 'killy') killyTool();
   else if (a === 'count') countTool();
   else if (a === 'timer') timerTool();
   else if (a === 'agenda') agendaSheet();
-  else if (a === 'wk-preset'){ const P = b.dataset.v === 'std' ? WEEK_STD : WEEK_FOOT; for (const d of [0,1,2,3,4,5,6]) $('pl-w'+d).value = P[d]; toast('Appuie sur Enregistrer pour appliquer'); }
+  else if (a === 'wk-preset'){ const P = b.dataset.v === 'nofoot' ? WEEK_NOFOOT : WEEK_FOOT; for (const d of [0,1,2,3,4,5,6]) $('pl-w'+d).value = P[d]; toast('Appuie sur Enregistrer pour appliquer'); }
   else if (a === 'save-plan'){
     const st = $('pl-start').value, ex = $('pl-exam').value;
     if (!st || !ex || ex <= st){ toast('La date des épreuves doit être après le début'); return; }
@@ -1538,7 +1576,7 @@ function trainClick(e){
     T.goals.ll = clamp(parseFloat($('pl-ll').value) || 12, 3, 20); T.goals.tr = clamp(parseInt($('pl-tr').value,10) || 30, 1, 80); T.goals.ki = clamp(parseInt($('pl-ki').value,10) || 200, 20, 900);
     const wk = {}; for (const d of [0,1,2,3,4,5,6]) wk[d] = $('pl-w'+d).value;
     if (!Object.values(wk).includes('rest')){ toast('Garde au moins un jour de repos'); return; }
-    T.week = wk;
+    setWeek(wk, todayStr());
     _specialCache = null; planWeekOffset = null; save(); render(); toast('Plan recalculé');
   }
 }
@@ -2537,7 +2575,23 @@ function effWeeks(from, s){
   }
   return n / perWeek;
 }
-const blockedTest = d => !!absenceOn(d) || (() => { const r = repriseInfo(d); return !!(r && r.k <= 6); })();
+function pauseInfo(){
+  const T = S.train, t = todayStr(), y = addD(t, -1), first = specialDays().first;
+  if (y < first || absenceOn(y) || absenceOn(t) || dd(t, T.exam) <= 0) return null;
+  const did = d => { const lg = T.log[d]; return (lg && lg.done) || T.tests.some(x => x.date === d); };
+  let last = null;
+  for (let d = y; d >= first; d = addD(d, -1)) if (did(d)){ last = d; break; }
+  const abEnd = absences().map(a => a.to).filter(x => x < t).sort().pop() || null;
+  const ref = [last, abEnd].filter(Boolean).sort().pop() || null;
+  const start = ref ? addD(ref, 1) : first;
+  const days = dd(start, t);
+  if (days < 7 || S.ui.pauseNo === start) return null;
+  let planned = 0; for (let d = start; d < t; d = addD(d, 1)) if (!isRest(d)) planned++;
+  if (planned < 4) return null;
+  const ab = abEnd && ref === abEnd && abEnd !== last ? absences().find(a => a.to === abEnd) : null;
+  return { start, end:y, days, ab };
+}
+const blockedTest = d => !!absenceOn(d) || (() => { const r = repriseInfo(d); return !!(r && r.k <= Math.max(6, Math.ceil(r.R/2))); })();
 
 
 /* ---- Séances adaptées pendant une absence (opération, blessure…) ---- */
@@ -2603,8 +2657,8 @@ function adaptedSession(ab, s, mode, base){
 }
 function absenceSheet(pref){
   const ex = pref && pref.id ? absences().find(a => a.id === pref.id) : null;
-  const a = ex || { from:(pref && pref.from) || todayStr(), to:(pref && pref.to) || todayStr(), reason:'operation', note:'' };
-  let reason = a.reason, adapt = a.adapt || (ex ? 'repos' : 'haut');
+  const a = ex ? { ...ex, ...(pref.to ? { to:pref.to } : {}) } : { from:(pref && pref.from) || todayStr(), to:(pref && pref.to) || todayStr(), reason:'operation', note:'' };
+  let reason = a.reason, adapt = a.adapt || (ex || a.to < todayStr() ? 'repos' : 'haut');
   openSheet(`<h3>${ex ? "Modifier l'absence" : 'Déclarer une absence'}</h3>
     <p class="muted small">Les séances de ces jours ne compteront pas comme manquées. Au retour, le plan reprend en douceur.</p>
     <div class="field"><label>Motif</label><div class="chips" id="ab-r">${Object.entries(ABS_R).map(([k,v]) => `<button class="chip ${reason===k?'on':''}" data-v="${k}">${v.e} ${v.n}</button>`).join('')}</div></div>
@@ -2623,7 +2677,7 @@ function absenceSheet(pref){
         S.train.absences = absences().filter(x => x.id !== rec.id).concat(rec);
         _specialCache = null; save(); closeSheet(); render();
         const n = dd(from, to) + 1, R = repriseLen(rec);
-        toast(`Absence enregistrée (${n} jour${n>1?'s':''})${rec.adapt !== 'repos' ? ` · séances adaptées : ${ADAPT[rec.adapt].n.toLowerCase()}` : ''}${R ? ` · reprise en douceur sur ${R} jours` : ''}`);
+        toast(`Absence enregistrée (${n} jour${n>1?'s':''})${rec.adapt !== 'repos' && rec.to >= todayStr() ? ` · séances adaptées : ${ADAPT[rec.adapt].n.toLowerCase()}` : ''}${R ? ` · reprise en douceur sur ${R} jours` : ''}`);
       };
       const del = el.querySelector('[data-x=del]');
       if (del) del.onclick = () => { if (del.dataset.c){ S.train.absences = absences().filter(x => x.id !== ex.id); _specialCache = null; save(); closeSheet(); render(); toast('Absence supprimée'); } else { del.dataset.c = 1; del.textContent = 'Confirmer ?'; } };

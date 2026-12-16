@@ -8,6 +8,12 @@ Application mobile (PWA) pour préparer le recrutement de sapeur-pompier de Pari
 
 Les données restent sur le téléphone (localStorage). Exporte-les depuis les réglages avant de changer de téléphone.
 
+## Expérience
+
+- Premier lancement : écran de démarrage animé puis parcours d'accueil (prénom, date des épreuves, objectifs, semaine type).
+- Grades : chaque séance, test, quiz, fiche ou pièce du dossier rapporte de l'XP, de sapeur de 2e classe à major, avec une promotion animée.
+- Pictogrammes dessinés sur mesure, feuilles qu'on ferme en les tirant vers le bas, animations coupées si le téléphone demande moins de mouvements.
+
 ## Polices
 
 Big Shoulders Display et Barlow, sous licence SIL Open Font License 1.1 (voir le dossier `fonts/`). Elles sont incluses dans l'appli pour fonctionner aussi hors ligne.

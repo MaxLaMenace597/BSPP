@@ -1634,6 +1634,8 @@ function trainTools(){
       <p class="faint small" style="margin:6px 0 0">Garde au moins un jour de repos. Un changement s'applique à partir d'aujourd'hui : tes séances passées restent comme elles étaient. Les tests de contrôle tombent en fin de semaine, jamais un jour de foot ou de repos.</p>
     </div>
     <button class="btn primary block" data-act="save-plan">Enregistrer</button>
+    <button class="btn block" data-act="restart-plan" style="margin-top:8px">${svgI('rotate')} Recommencer le plan à zéro</button>
+    <p class="faint small" style="margin:8px 0 0">Après une longue pause : nouvelle évaluation de départ et plan qui repart d'aujourd'hui. Ton dossier, tes quiz, ton XP et ton grade sont gardés.</p>
   </div>
   <div class="note"><b>Repères barème armée de Terre (hommes) :</b> palier 12 au Luc Léger = 20/20, et 2 min 48 au Killy = 20/20. Tes objectifs (palier 12, 30 tractions, 3 min 20) visent donc le haut du barème : c'est ce qu'il faut pour sortir du lot à la BSPP.</div>`;
 }
@@ -1917,6 +1919,19 @@ function trainClick(e){
   else if (a === 'pause-yes'){ const pz = pauseInfo(); if (pz) absenceSheet(pz.ab ? { id:pz.ab.id, to:pz.end } : { from:pz.start, to:pz.end }); }
   else if (a === 'abs-day'){ const ab = absences().find(x => x.id === b.dataset.id); if (ab){ ab.over = ab.over || {}; ab.over[b.dataset.d] = b.dataset.v; save(); const open = $('sheet').classList.contains('on'); closeSheet(); render(); if (open) daySheet(b.dataset.d); toast(`${ADAPT[b.dataset.v].e} ${ADAPT[b.dataset.v].n}`); } }
   else if (a === 'grades') gradesSheet();
+  else if (a === 'restart-plan') openSheet(`<h3>Recommencer le plan ?</h3>
+    <p class="muted">Le plan repart d'aujourd'hui avec une nouvelle évaluation de départ : Luc Léger, 15 min de pause, tractions, 15 min de pause, Killy. Les séances et les charges se recalent sur tes nouveaux résultats jusqu'au ${fmtD(S.train.exam)}.</p>
+    <div class="note"><b>Gardés :</b> ton dossier, tes quiz, tes fiches, ton XP, ton grade et tes badges. Tes anciens tests restent dans l'historique mais ne servent plus au plan.</div>
+    <div class="btns"><button class="btn" data-x="no">Annuler</button><button class="btn primary" data-x="go">Recommencer</button></div>`, el => {
+      el.querySelector('[data-x=no]').onclick = closeSheet;
+      el.querySelector('[data-x=go]').onclick = () => {
+        const T = S.train, t = todayStr();
+        T.archive = [...(T.archive || []), ...T.tests.map(x => ({ ...x, archived:t }))];
+        T.tests = []; T.start = t; T.weekHist = []; T.absences = (T.absences || []).filter(x => x.to >= t);
+        S.ui.tsub = 'today'; delete S.ui.pauseNo; _specialCache = null; planWeekOffset = null; save(); closeSheet(); fxEnter = true; render(); fxEnter = false; window.scrollTo({ top:0 });
+        FX.celebrate('Nouveau départ', "Première étape : l'évaluation de départ", '🔥');
+      };
+    });
   else if (a === 'demo') Demo.sheet(b.dataset.k);
   else if (a === 'recap') recapOv();
   else if (a === 'share') shareCard();
@@ -3470,7 +3485,7 @@ function xpInfo(){
   const T = S.train, Q = S.quiz, D = S.dossier;
   const c = {
     seances: Object.values(T.log || {}).filter(l => l && l.done).length,
-    tests: (T.tests || []).length,
+    tests: (T.tests || []).length + (T.archive || []).length,
     quiz: Object.values(Q.st || {}).reduce((a, s) => a + (s.ok || 0), 0),
     quizJour: Object.values(Q.days || {}).filter(d => d && d.done).length,
     fiches: Object.keys(Q.read || {}).filter(k => Q.read[k]).length,

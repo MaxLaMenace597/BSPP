@@ -1,7 +1,7 @@
 // Permet à « Objectif BSPP » de s'ouvrir même sans réseau.
 // La page est toujours rechargée depuis le site quand il y a du réseau (tu as donc toujours la dernière version),
 // et la copie gardée sur le téléphone sert seulement hors ligne.
-const CACHE = 'objectif-bspp-v5';
+const CACHE = 'objectif-bspp-v6';
 const FILES = ['./', './index.html', './data/questions.js', './data/fiches.js', './data/extras.js', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png', './fonts/big-shoulders-display.woff2', './fonts/barlow-400.woff2', './fonts/barlow-500.woff2', './fonts/barlow-600.woff2', './fonts/barlow-700.woff2'];
 
 self.addEventListener('install', e => {
